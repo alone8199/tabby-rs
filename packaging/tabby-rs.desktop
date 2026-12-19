@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Tabby RS
+GenericName=Terminal Emulator
+Comment=A lightweight native terminal emulator written in Rust (Tabby rewrite without Electron)
+Exec=tabby-rs %U
+Icon=tabby-rs
+Terminal=false
+Categories=System;TerminalEmulator;Utility;
+Keywords=terminal;console;shell;tabby;rust;
+StartupNotify=true
+StartupWMClass=tabby-rs

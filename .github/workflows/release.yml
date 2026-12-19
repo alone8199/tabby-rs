@@ -1,0 +1,284 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-linux:
+    name: Build Linux packages
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-linux
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package tar.gz and .deb
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          BIN="target/release/tabby-rs"
+          NAME="tabby-rs-${VERSION}-linux-x86_64"
+
+          # Portable tarball
+          mkdir -p "dist/${NAME}"
+          cp "$BIN" "dist/${NAME}/tabby-rs"
+          cp README.md LICENSE "dist/${NAME}/"
+          cp packaging/tabby-rs.desktop "dist/${NAME}/"
+          cp packaging/icons/tabby-rs.png "dist/${NAME}/"
+          tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+
+          # Debian package
+          DEB="dist/deb/tabby-rs_${VERSION}_amd64"
+          mkdir -p "$DEB/DEBIAN" \
+                   "$DEB/usr/bin" \
+                   "$DEB/usr/share/applications" \
+                   "$DEB/usr/share/icons/hicolor/256x256/apps" \
+                   "$DEB/usr/share/doc/tabby-rs"
+          install -m 755 "$BIN" "$DEB/usr/bin/tabby-rs"
+          install -m 644 packaging/tabby-rs.desktop "$DEB/usr/share/applications/tabby-rs.desktop"
+          install -m 644 packaging/icons/tabby-rs.png "$DEB/usr/share/icons/hicolor/256x256/apps/tabby-rs.png"
+          install -m 644 README.md LICENSE "$DEB/usr/share/doc/tabby-rs/"
+          INSTALLED_SIZE="$(du -sk "$DEB/usr" | cut -f1)"
+          cat > "$DEB/DEBIAN/control" <<EOF
+          Package: tabby-rs
+          Version: ${VERSION}
+          Section: x11
+          Priority: optional
+          Architecture: amd64
+          Maintainer: alone8199 <https://github.com/alone8199>
+          Installed-Size: ${INSTALLED_SIZE}
+          Depends: libxkbcommon0, libxkbcommon-x11-0, libx11-6, libxcb1, libxcursor1, libxrandr2, libxi6, libgl1 | libgl1-mesa-glx
+          Description: Tabby RS - a lightweight native terminal emulator written in Rust
+           A native Rust re-implementation of the Tabby terminal without Electron.
+           Tabs, split panes, themes, profiles, SSH and a full VT engine in a single binary.
+          EOF
+          dpkg-deb --build --root-owner-group "$DEB" "dist/tabby-rs_${VERSION}_amd64.deb"
+          rm -rf dist/deb
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows packages
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          $name = "tabby-rs-$v-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path "dist\$name" | Out-Null
+          Copy-Item "target\release\tabby-rs.exe" "dist\$name\"
+          Copy-Item README.md, LICENSE "dist\$name\"
+          Compress-Archive -Path "dist\$name\*" -DestinationPath "dist\$name.zip" -Force
+
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (!(Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+          }
+          if (!(Test-Path $makensis)) { throw "makensis not found" }
+          $bin = (Resolve-Path "target\release").Path
+          $root = (Get-Location).Path
+          $out = Join-Path $root "dist"
+          & $makensis "/DVERSION=$v" "/DBINPATH=$bin" "/DROOTDIR=$root" "/DOUTDIR=$out" "packaging\windows\installer.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+
+      - name: List artifacts
+        shell: pwsh
+        run: Get-ChildItem dist | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: |
+            dist/*.zip
+            dist/*setup.exe
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS packages
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (both architectures)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-macos
+
+      - name: Build universal binary
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin
+          mkdir -p dist
+          lipo -create \
+            target/x86_64-apple-darwin/release/tabby-rs \
+            target/aarch64-apple-darwin/release/tabby-rs \
+            -output dist/tabby-rs-universal
+          file dist/tabby-rs-universal
+
+      - name: Assemble Tabby RS.app
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          APP="dist/Tabby RS.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp dist/tabby-rs-universal "$APP/Contents/MacOS/tabby-rs"
+          chmod 755 "$APP/Contents/MacOS/tabby-rs"
+          cp packaging/macos/Info.plist "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" "$APP/Contents/Info.plist"
+
+          # Build the .icns from the 512px source icon.
+          SRC="packaging/icons/tabby-rs-512.png"
+          ICONSET="dist/AppIcon.iconset"
+          mkdir -p "$ICONSET"
+          for pair in "16:16x16" "32:16x16@2x" "32:32x32" "64:32x32@2x" "128:128x128" "256:128x128@2x" "256:256x256" "512:256x256@2x" "512:512x512" "1024:512x512@2x"; do
+            size="${pair%%:*}"
+            label="${pair#*:}"
+            sips -z "$size" "$size" "$SRC" --out "$ICONSET/icon_${label}.png" >/dev/null
+          done
+          iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/tabby-rs.icns"
+
+          # Ad-hoc sign so the app launches without a quarantine error on Apple Silicon.
+          codesign --force --deep --sign - "$APP" || true
+
+      - name: Package zip and dmg
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          ditto -c -k --keepParent "dist/Tabby RS.app" "dist/tabby-rs-${VERSION}-macos-universal.zip"
+
+          mkdir -p dist/dmg
+          cp -R "dist/Tabby RS.app" "dist/dmg/"
+          ln -s /Applications "dist/dmg/Applications"
+          hdiutil create -volname "Tabby RS ${VERSION}" -srcfolder dist/dmg -ov -format UDZO \
+            "dist/tabby-rs-${VERSION}-macos-universal.dmg"
+          rm -rf dist/dmg "dist/Tabby RS.app" dist/AppIcon.iconset dist/tabby-rs-universal
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-packages
+          path: |
+            dist/*.zip
+            dist/*.dmg
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -la
+          sha256sum *.tar.gz *.deb *.zip *.exe *.dmg > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Tabby RS ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.zip
+            dist/*setup.exe
+            dist/*.dmg
+            dist/SHA256SUMS.txt
+          body: |
+            ## Tabby RS ${{ github.ref_name }}
+
+            A native terminal emulator written in Rust — a Tabby rewrite without Electron.
+            UI layout, tab colors, dark chrome and the default palette (`Tabby Default`) follow Tabby.
+
+            ### Downloads
+
+            | Platform | File | Notes |
+            |---|---|---|
+            | Windows x64 | `tabby-rs-<version>-windows-x86_64-setup.exe` | Installer (per-user, no admin required) |
+            | Windows x64 | `tabby-rs-<version>-windows-x86_64.zip` | Portable zip with `tabby-rs.exe` |
+            | macOS (Intel + Apple Silicon) | `tabby-rs-<version>-macos-universal.dmg` | Universal app bundle, drag to Applications |
+            | macOS (Intel + Apple Silicon) | `tabby-rs-<version>-macos-universal.zip` | Zipped `Tabby RS.app` |
+            | Linux x86_64 | `tabby-rs_<version>_amd64.deb` | Debian/Ubuntu package (`sudo apt install ./tabby-rs_*.deb`) |
+            | Linux x86_64 | `tabby-rs-<version>-linux-x86_64.tar.gz` | Portable tarball with desktop entry and icon |
+
+            `SHA256SUMS.txt` is attached for integrity verification.
+
+            The Linux binaries are built on Ubuntu 22.04 and require glibc 2.35 or newer.
+
+            ### Features
+
+            - Tabs, horizontal/vertical split panes with draggable dividers, zoom, command palette
+            - Full VT engine: 16/256/24-bit colors, bold/dim/italic/underline/blink/reverse, scroll regions, scrollback, alternate screen, wide (CJK) characters, mouse reporting, bracketed paste, OSC 52 clipboard, OSC 7 cwd tracking, OSC 0/2 titles
+            - Scrollback search with highlighting and next/previous navigation
+            - Profiles: local shells (shell, args, cwd, env) and SSH (system OpenSSH, ports, identity files, extra args, `~/.ssh/config` support)
+            - 8 built-in color schemes including the original `Tabby Default` and `Tabby Default Light`
+            - Settings UI with live preview, persisted to `config.toml`; optional session restore
+            - Ctrl+Click to open URLs, drag select / double-click word / triple-click line, context menu, Ctrl+wheel zoom
+            - Single native binary per platform (no Electron, no Node runtime)
+
+            ### Configuration
+
+            Config lives in `~/.config/tabby-rs/config.toml` on Linux, `~/Library/Application Support/tabby-rs/config.toml` on macOS and `%APPDATA%\tabby-rs\config.toml` on Windows.
+            Run `tabby-rs --help` for CLI options (`--profile`, `--config`, `--list-profiles`, `--dump-config`, `--check-config`).

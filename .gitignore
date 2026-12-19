@@ -1,0 +1,19 @@
+# Rust build output
+/target/
+**/*.rs.bk
+
+# Packaged artifacts
+/dist/
+*.dmg
+*.deb
+*.tar.gz
+*.zip
+*.exe
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~

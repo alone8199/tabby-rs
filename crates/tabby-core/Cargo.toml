@@ -1,0 +1,16 @@
+[package]
+name = "tabby-core"
+description = "Core terminal emulation engine for Tabby RS: PTY sessions, VT parser, grid, config, themes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+vte = "0.13.1"
+portable-pty = "0.8.1"
+unicode-width = "0.2"
+serde = { workspace = true }
+toml = "0.8"
+dirs = "5"

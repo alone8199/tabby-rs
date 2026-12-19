@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/tabby-core", "crates/tabby-gui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["alone8199"]
+repository = "https://github.com/alone8199/tabby-rs"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

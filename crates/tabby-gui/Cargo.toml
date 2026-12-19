@@ -1,0 +1,21 @@
+[package]
+name = "tabby-gui"
+description = "Tabby RS desktop terminal — a lightweight native Rust rewrite of Tabby"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "tabby-rs"
+path = "src/main.rs"
+
+[dependencies]
+tabby-core = { path = "../tabby-core" }
+eframe = { version = "0.29.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+egui = "0.29.1"
+serde = { workspace = true }
+toml = "0.8"
+dirs = "5"
+unicode-width = "0.2"
