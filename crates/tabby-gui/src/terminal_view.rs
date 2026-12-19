@@ -629,7 +629,31 @@ pub fn show(
     } else {
         // ----- text selection -------------------------------------------
         let now = ctx.input(|i| i.time);
-        if pressed_here {
+        // Ctrl+Click (Cmd+Click on macOS) on a URL opens it in the browser.
+        let link_modifier = mods_now.ctrl || (cfg!(target_os = "macos") && mods_now.mac_cmd);
+        let mut opened_link = false;
+        if pressed_here && link_modifier {
+            if let Some(pos) = cursor_pos_for_cells {
+                let cp = cell_at(pos, pane.term.view_top_abs());
+                let line = pane.term.line_text(cp.abs);
+                if let Some(url) = url_at(&line, cp.col) {
+                    open_url(&url);
+                    pane.click_state = None;
+                    pane.drag_anchor = None;
+                    opened_link = true;
+                }
+            }
+        }
+        if link_modifier && resp.contains_pointer() {
+            if let Some(pos) = cursor_pos_for_cells {
+                let cp = cell_at(pos, pane.term.view_top_abs());
+                let line = pane.term.line_text(cp.abs);
+                if url_at(&line, cp.col).is_some() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+            }
+        }
+        if pressed_here && !opened_link {
             if let Some(pos) = cursor_pos_for_cells {
                 let cp = cell_at(pos, pane.term.view_top_abs());
                 let streak = match pane.click_state {
@@ -977,5 +1001,113 @@ pub fn show(
                     });
                 });
             });
+    }
+}
+
+/// Find a URL token in `line` that covers the character column `col`.
+/// Recognises http(s)://, ftp://, file:// and bare `www.` links, and strips
+/// common trailing punctuation the same way terminal emulators do.
+pub fn url_at(line: &str, col: usize) -> Option<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && !chars[i].is_whitespace() {
+            i += 1;
+        }
+        let end = i;
+        if col < start || col >= end {
+            continue;
+        }
+        let mut token: String = chars[start..end].iter().collect();
+        // Trim surrounding brackets/quotes and trailing sentence punctuation.
+        loop {
+            let before = token.len();
+            let trimmed = token
+                .trim_start_matches(['(', '[', '{', '<', '"', '\''])
+                .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '>', '"', '\'']);
+            token = trimmed.to_string();
+            if token.len() == before {
+                break;
+            }
+        }
+        let lower = token.to_ascii_lowercase();
+        if lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("ftp://")
+            || lower.starts_with("file://")
+        {
+            if token.contains("://") && token.len() > 8 {
+                return Some(token);
+            }
+        } else if lower.starts_with("www.") && token.len() > 5 && token[4..].contains('.') {
+            return Some(format!("https://{token}"));
+        }
+    }
+    None
+}
+
+/// Open `url` with the platform's default handler without blocking the UI.
+pub fn open_url(url: &str) {
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "linux")]
+    let spawned = Command::new("xdg-open")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let spawned = Command::new("open")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    #[cfg(target_os = "windows")]
+    let spawned = Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    let spawned: std::io::Result<std::process::Child> = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "no URL opener for this platform",
+    ));
+    let _ = spawned;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::url_at;
+
+    #[test]
+    fn detects_urls_under_cursor() {
+        let line = "see https://example.com/path?q=1 and www.tabby.sh, ok";
+        let start = line.find("https://").unwrap();
+        assert_eq!(
+            url_at(line, start),
+            Some("https://example.com/path?q=1".into())
+        );
+        assert_eq!(
+            url_at(line, start + 10).as_deref(),
+            Some("https://example.com/path?q=1")
+        );
+        assert_eq!(url_at(line, 2), None);
+        let w = line.find("www.").unwrap();
+        assert_eq!(url_at(line, w + 2).as_deref(), Some("https://www.tabby.sh"));
+    }
+
+    #[test]
+    fn ignores_non_urls() {
+        assert_eq!(url_at("foo.bar baz", 0), None);
+        assert_eq!(url_at("http://", 1), None);
+        assert_eq!(url_at("", 0), None);
     }
 }

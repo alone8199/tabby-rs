@@ -2,6 +2,15 @@
 
 All notable changes to Tabby RS are documented here.
 
+## [0.2.0] - 2026-12-19
+
+Link opening release.
+
+### Added
+- Ctrl+Click (Cmd+Click on macOS) on a URL opens it in the default browser. Recognises `http://`, `https://`, `ftp://`, `file://` and bare `www.` links, trimming surrounding brackets and trailing punctuation.
+- Pointing-hand cursor when hovering a link with the modifier held.
+- Unit tests for URL detection under the cursor.
+
 ## [0.1.0] - 2026-12-19
 
 Initial release — Tabby rewritten in Rust without Electron.

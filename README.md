@@ -36,6 +36,7 @@ Every tagged version is built by GitHub Actions and attached to [Releases](../..
   - DSR/DA/terminal size replies, DECSET cursor/application-keypad/mouse/paste/focus modes
   - SGR + legacy mouse reporting (1000/1002/1003/1006)
 - **Scrollback search** (`Ctrl+Shift+F`) with match highlighting, count, Enter / Shift+Enter navigation.
+- **Ctrl+Click URLs** to open them with the system browser.
 - **Selection & clipboard**: drag select, double-click word, triple-click line, copy-on-select option, right-click menu (copy / paste / select all / clear scrollback / reset / split / close), bracketed paste.
 - **Profiles**:
   - Local: custom shell, arguments, working directory, environment variables
@@ -74,6 +75,7 @@ Every tagged version is built by GitHub Actions and attached to [Releases](../..
 | Interrupt (SIGINT) | `Ctrl+C` |
 | Scroll viewport | `Shift+PageUp` / `Shift+PageDown`, mouse wheel |
 | Select word / line | double-click / triple-click |
+| Open URL | `Ctrl+Click` |
 | Context menu | right click |
 
 ## Command line

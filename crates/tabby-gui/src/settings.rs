@@ -391,7 +391,7 @@ fn hotkeys_page(ui: &mut Ui) {
     heading(ui, "Hotkeys");
     sub(ui, "Keyboard shortcuts. Ctrl means Cmd on macOS.");
     ui.add_space(10.0);
-    let rows: [(&str, &str); 21] = [
+    let rows: [(&str, &str); 22] = [
         ("New tab", "Ctrl+Shift+T"),
         ("New tab with profile", "Menu → New Tab with Profile"),
         ("Close tab", "Ctrl+Shift+W"),
@@ -415,6 +415,7 @@ fn hotkeys_page(ui: &mut Ui) {
         ),
         ("Select word / line", "Double-click / triple-click"),
         ("Select all", "Context menu → Select All"),
+        ("Open link", "Ctrl+Click a URL in the terminal"),
         ("Context menu", "Right click"),
     ];
     for (name, keys) in rows {
