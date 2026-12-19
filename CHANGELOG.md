@@ -2,6 +2,16 @@
 
 All notable changes to Tabby RS are documented here.
 
+## [0.3.0] - 2026-12-19
+
+Documentation & polish release.
+
+### Changed
+- `terminal.blink_interval` is stored as a 64-bit float, so `config.toml` now contains a clean `0.55` instead of `0.550000011920929`.
+- README includes screenshots, full shortcut reference, configuration example and build instructions for all three platforms.
+- Linux release binaries are built on Ubuntu 22.04 so they run on glibc 2.35+ distributions (Ubuntu 22.04, Debian 12, Fedora 36+, ...).
+- Release assets ship with `SHA256SUMS.txt`.
+
 ## [0.2.0] - 2026-12-19
 
 Link opening release.

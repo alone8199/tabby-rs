@@ -2394,7 +2394,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "portable-pty",
@@ -2406,7 +2406,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-gui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "eframe",

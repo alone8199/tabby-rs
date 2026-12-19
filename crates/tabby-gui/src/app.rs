@@ -1403,7 +1403,7 @@ impl TabbyApp {
     }
 
     pub fn blink_on(&self, now: f64) -> bool {
-        let interval = self.config.terminal.blink_interval.max(0.1) as f64;
+        let interval = self.config.terminal.blink_interval.max(0.1);
         ((now / interval) as i64) % 2 == 0
     }
 
@@ -1818,7 +1818,7 @@ impl eframe::App for TabbyApp {
         }
 
         // Scheduling.
-        let blink = self.config.terminal.blink_interval.max(0.1) as f64;
+        let blink = self.config.terminal.blink_interval.max(0.1);
         if self.any_alive {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else if let Some(id) = self.active_pane_id() {

@@ -139,7 +139,7 @@ pub struct TerminalSettings {
     /// Terminal bell: visual flash of the tab.
     pub bell: bool,
     /// Seconds between cursor blink phases.
-    pub blink_interval: f32,
+    pub blink_interval: f64,
 }
 
 impl Default for TerminalSettings {

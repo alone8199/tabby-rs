@@ -21,6 +21,8 @@ Every tagged version is built by GitHub Actions and attached to [Releases](../..
 
 `SHA256SUMS.txt` is published with every release.
 
+Linux binaries are built on Ubuntu 22.04 and require glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+).
+
 > The macOS builds are ad-hoc signed (not notarized). On first launch, right-click the app → **Open** if Gatekeeper warns.
 
 ## Features
