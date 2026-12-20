@@ -430,7 +430,14 @@ mod tests {
             scrollback = 5000
         "#;
         let cfg: Config = toml::from_str(text).unwrap();
-        assert_eq!(cfg.terminal.right_click, "menu");
+        // Tabby's default right-click action is "clipboard" on Windows and
+        // "menu" elsewhere.
+        let expected_right_click = if cfg!(target_os = "windows") {
+            "clipboard"
+        } else {
+            "menu"
+        };
+        assert_eq!(cfg.terminal.right_click, expected_right_click);
         assert_eq!(cfg.terminal.bell_mode, "off");
         assert_eq!(cfg.terminal.scrollback, 5000);
     }
