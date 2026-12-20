@@ -2,6 +2,28 @@
 
 All notable changes to Tabby RS are documented here.
 
+## [0.4.0] - 2026-12-20
+
+Native Tabby look — the interface is rebuilt to match the original Electron app.
+
+### Added
+- Original Tabby visual identity: window titled `Tabby`, the original application icon (window icon, Windows `.ico`, macOS `.icns`, PNG/SVG for Linux), and Source Sans Pro / Source Code Pro / Liberation Mono bundled into the binary.
+- Custom 38px tab bar: numbered tabs with profile icons, active top accent line, close buttons, `+` and profiles/connections buttons, settings gear, and self-drawn window controls (frameless window with invisible edge resize grips on Linux/Windows, native traffic lights on macOS).
+- Tabby-style start page: logo, "Tabby α" title, list group (New tab, New tab with profile → profile dropdown, Open settings, Command palette), footer with GitHub, Report a problem and the version.
+- Complete settings window with Tabby's seven pages, layout and colours: Application, Appearance, Terminal, Profiles & connections, Color scheme, Hotkeys and About. Includes link cards, toggles, button groups, selects, number fields, the profile editor modal, the color scheme editor with live preview, and a searchable scheme list.
+- Faithful theme engine: every Tabby theme variable (`bg`, `bg_more`, `fg_less`, `primary`, `secondary_active_bg`, contrast-adjusted `*_fg`, …) is derived with the same HSL pipeline as Tabby's `ThemesService`, including the one-decimal HSL round-trip and contrast correction. All 48 colours of both `Tabby Default` and `Tabby Default Light` are verified value-by-value in unit tests.
+- Light theme across the whole UI (tabs, terminal, start page, settings, popups).
+- Tab context menu (New terminal, New with profile, splits, Rename tab inline editor, Duplicate tab, Close tab / other tabs / tabs to the right), a restyled terminal context menu, search bar, command palette and toasts.
+- Documentation screenshots for the start page, every settings page, and light theme.
+
+### Changed
+- Settings are persisted to `config.toml` with the expanded schema (new terminal, sound, startup, accessibility and colour-scheme options).
+- The in-app name is `Tabby`; binary and package names stay `tabby-rs`.
+- Command palette entries reorganised (for example `New Tab: <profile>`).
+
+### Fixed
+- Window-edge resize grips on Linux/Windows no longer intercept pointer input on the start page.
+
 ## [0.3.0] - 2026-12-19
 
 Documentation & polish release.

@@ -1,9 +1,29 @@
-//! System font discovery. egui ships a Latin-only font set, so we load a
-//! monospace font (optional, from the user's config) and a CJK fallback from
-//! the host operating system at startup.
+//! Fonts: Tabby's bundled Source Sans Pro (UI) and Source Code Pro (terminal
+//! fallback), plus the platform terminal font (Liberation Mono / Consolas /
+//! Menlo), an optional user-chosen monospace family and a CJK fallback from the
+//! host operating system.
 
 use eframe::egui::{FontData, FontDefinitions, FontFamily};
 use std::path::{Path, PathBuf};
+
+const SOURCE_SANS_REGULAR: &[u8] = include_bytes!("../assets/fonts/SourceSansPro-Regular.ttf");
+const SOURCE_SANS_LIGHT: &[u8] = include_bytes!("../assets/fonts/SourceSansPro-Light.ttf");
+const SOURCE_SANS_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/SourceSansPro-Semibold.ttf");
+const SOURCE_SANS_BOLD: &[u8] = include_bytes!("../assets/fonts/SourceSansPro-Bold.ttf");
+const SOURCE_SANS_ITALIC: &[u8] = include_bytes!("../assets/fonts/SourceSansPro-It.ttf");
+const SOURCE_CODE_PRO: &[u8] = include_bytes!("../assets/fonts/SourceCodePro.ttf");
+
+/// Tabby's platform default terminal font (`platformDefaults` in
+/// tabby-terminal/src/config.ts).
+pub fn platform_default_family() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Consolas"
+    } else if cfg!(target_os = "macos") {
+        "Menlo"
+    } else {
+        "Liberation Mono"
+    }
+}
 
 fn font_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -112,8 +132,10 @@ fn platform_mono_candidates() -> Vec<(&'static str, PathBuf)> {
             out.push(("mac-mono", p));
         }
     } else if let Some(p) = first_existing(&[
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     ]) {
         out.push(("linux-mono", p));
     }
@@ -176,28 +198,51 @@ fn cjk_candidates() -> Vec<(&'static str, PathBuf)> {
     out
 }
 
-/// Register system fonts with egui. Safe to call once at startup.
-/// Returns a list of loaded font descriptions for diagnostics.
+fn named_family(name: &str) -> FontFamily {
+    FontFamily::Name(std::sync::Arc::from(name))
+}
+
+/// Register fonts with egui. Safe to call again after the preferred monospace
+/// family changes. Returns a list of loaded font descriptions for diagnostics.
 pub fn install_fonts(ctx: &egui::Context, preferred_family: &str) -> Vec<String> {
     let mut fonts = FontDefinitions::default();
     let mut loaded = Vec::new();
 
-    // 1. Optional user-chosen monospace family: goes to the front.
+    let insert = |fonts: &mut FontDefinitions, key: &str, bytes: &'static [u8]| {
+        fonts
+            .font_data
+            .insert(key.to_string(), FontData::from_static(bytes));
+    };
+
+    // 1. Bundled UI fonts (Source Sans Pro — Tabby's `$font-family-sans-serif`).
+    insert(&mut fonts, "SourceSans", SOURCE_SANS_REGULAR);
+    insert(&mut fonts, "SourceSansLight", SOURCE_SANS_LIGHT);
+    insert(&mut fonts, "SourceSansSemi", SOURCE_SANS_SEMIBOLD);
+    insert(&mut fonts, "SourceSansBold", SOURCE_SANS_BOLD);
+    insert(&mut fonts, "SourceSansItalic", SOURCE_SANS_ITALIC);
+    // 2. Bundled monospace font (shipped by Tabby for its terminal).
+    insert(&mut fonts, "SourceCodePro", SOURCE_CODE_PRO);
+
+    // 3. Optional user-chosen monospace family: goes to the front.
     let mut preferred_key: Option<String> = None;
-    if !preferred_family.trim().is_empty() {
-        if let Some(path) = find_font_file(preferred_family) {
-            if let Ok(bytes) = std::fs::read(&path) {
-                let key = "user-mono".to_string();
-                fonts
-                    .font_data
-                    .insert(key.clone(), FontData::from_owned(bytes));
-                loaded.push(format!("{preferred_family} ({})", path.display()));
-                preferred_key = Some(key);
-            }
+    let wanted = if preferred_family.trim().is_empty() {
+        platform_default_family()
+    } else {
+        preferred_family.trim()
+    };
+    let mut user_key: Option<String> = None;
+    if let Some(path) = find_font_file(wanted) {
+        if let Ok(bytes) = std::fs::read(&path) {
+            let key = "user-mono".to_string();
+            fonts
+                .font_data
+                .insert(key.clone(), FontData::from_owned(bytes));
+            loaded.push(format!("{wanted} ({})", path.display()));
+            user_key = Some(key);
         }
     }
 
-    // 2. Platform monospace font as an extra option after the chosen one.
+    // 4. Platform monospace font as an extra option.
     let mut mono_add: Vec<String> = Vec::new();
     for (key, path) in platform_mono_candidates() {
         if let Ok(bytes) = std::fs::read(&path) {
@@ -209,7 +254,7 @@ pub fn install_fonts(ctx: &egui::Context, preferred_family: &str) -> Vec<String>
         }
     }
 
-    // 3. CJK fallback.
+    // 5. CJK fallback.
     let mut fallback_keys: Vec<String> = Vec::new();
     for (key, path) in cjk_candidates() {
         if let Ok(bytes) = std::fs::read(&path) {
@@ -221,31 +266,67 @@ pub fn install_fonts(ctx: &egui::Context, preferred_family: &str) -> Vec<String>
         }
     }
 
-    if let Some(list) = fonts.families.get_mut(&FontFamily::Monospace) {
-        // CJK fallback goes last.
-        for k in &fallback_keys {
-            list.push(k.clone());
-        }
-        // Extra mono fonts (preferred first) go right after egui's default Hack.
-        let mut prepend = Vec::new();
-        if let Some(k) = &preferred_key {
-            prepend.push(k.clone());
-        }
-        prepend.extend(mono_add);
-        for k in prepend.into_iter().rev() {
-            let pos = list
-                .iter()
-                .position(|x| x == "Hack")
-                .map(|i| i + 1)
-                .unwrap_or(0);
-            list.insert(pos, k);
-        }
+    // ----- families --------------------------------------------------------
+    // UI (proportional): Source Sans Pro first, then egui's built-in fonts for
+    // symbols not present in Source Sans Pro, then CJK.
+    let mut prop: Vec<String> = vec!["SourceSans".into()];
+    prop.extend(
+        fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    prop.extend(fallback_keys.iter().cloned());
+    fonts.families.insert(FontFamily::Proportional, prop);
+
+    fonts.families.insert(
+        named_family("sans-light"),
+        std::iter::once("SourceSansLight".to_string())
+            .chain(fallback_keys.iter().cloned())
+            .collect(),
+    );
+    fonts.families.insert(
+        named_family("sans-semi"),
+        std::iter::once("SourceSansSemi".to_string())
+            .chain(fallback_keys.iter().cloned())
+            .collect(),
+    );
+    fonts.families.insert(
+        named_family("sans-bold"),
+        std::iter::once("SourceSansBold".to_string())
+            .chain(fallback_keys.iter().cloned())
+            .collect(),
+    );
+    fonts.families.insert(
+        named_family("sans-italic"),
+        std::iter::once("SourceSansItalic".to_string())
+            .chain(fallback_keys.iter().cloned())
+            .collect(),
+    );
+
+    // Monospace: user/platform font -> Source Code Pro -> platform extras ->
+    // egui defaults -> CJK.
+    let mut mono: Vec<String> = Vec::new();
+    if let Some(k) = &user_key {
+        mono.push(k.clone());
+        preferred_key = Some(k.clone());
     }
-    if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
-        for k in &fallback_keys {
-            list.push(k.clone());
-        }
+    if preferred_key.is_none() {
+        // User asked for a font we could not locate on disk: still honour the
+        // Tabby default order by starting with Source Code Pro.
     }
+    mono.push("SourceCodePro".into());
+    mono.extend(mono_add);
+    mono.extend(
+        fonts
+            .families
+            .get(&FontFamily::Monospace)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    mono.extend(fallback_keys.iter().cloned());
+    fonts.families.insert(FontFamily::Monospace, mono);
 
     ctx.set_fonts(fonts);
     loaded

@@ -184,32 +184,48 @@ pub fn layout_remove(layout: Layout, target: usize) -> Option<Layout> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsPage {
+    Application,
     Appearance,
-    ColorScheme,
     Terminal,
     Profiles,
+    ColorScheme,
     Hotkeys,
     About,
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 6] = [
+    pub const ALL: [SettingsPage; 7] = [
+        SettingsPage::Application,
         SettingsPage::Appearance,
-        SettingsPage::ColorScheme,
         SettingsPage::Terminal,
         SettingsPage::Profiles,
+        SettingsPage::ColorScheme,
         SettingsPage::Hotkeys,
         SettingsPage::About,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
+            SettingsPage::Application => "Application",
             SettingsPage::Appearance => "Appearance",
-            SettingsPage::ColorScheme => "Color Scheme",
             SettingsPage::Terminal => "Terminal",
-            SettingsPage::Profiles => "Profiles",
+            SettingsPage::Profiles => "Profiles & connections",
+            SettingsPage::ColorScheme => "Color scheme",
             SettingsPage::Hotkeys => "Hotkeys",
             SettingsPage::About => "About",
+        }
+    }
+
+    /// FontAwesome icon names (same ones as the original settings providers).
+    pub fn icon(self) -> &'static str {
+        match self {
+            SettingsPage::Application => "window-maximize",
+            SettingsPage::Appearance => "swatchbook",
+            SettingsPage::Terminal => "terminal",
+            SettingsPage::Profiles => "window-restore",
+            SettingsPage::ColorScheme => "palette",
+            SettingsPage::Hotkeys => "keyboard",
+            SettingsPage::About => "circle-info",
         }
     }
 }
@@ -226,7 +242,6 @@ pub struct Tab {
     pub kind: TabKind,
     pub title: String,
     pub profile_name: String,
-    pub color_idx: usize,
     pub layout: Option<Layout>,
     pub zoomed: Option<usize>,
     pub settings_page: SettingsPage,
@@ -243,6 +258,9 @@ pub struct SearchState {
     /// Serial of the terminal content the matches were computed for.
     pub serial: u64,
     pub last_query: String,
+    pub case_sensitive: bool,
+    pub regex: bool,
+    pub whole_word: bool,
 }
 
 impl SearchState {
@@ -255,6 +273,9 @@ impl SearchState {
             index: 0,
             serial: 0,
             last_query: String::new(),
+            case_sensitive: false,
+            regex: false,
+            whole_word: false,
         }
     }
 }
@@ -329,8 +350,8 @@ pub fn make_pane(
         .color_scheme
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| config.appearance.color_scheme.clone());
-    let scheme = tabby_core::scheme_by_name(&scheme_name);
+        .unwrap_or_else(|| crate::model::ui_scheme_name(config).to_string());
+    let scheme = crate::model::scheme_in_config(config, &scheme_name);
     let font_size = profile.font_size.unwrap_or(config.appearance.font_size);
     let mut term = Terminal::new(cols, rows, config.terminal.scrollback);
     term.set_scheme(&scheme);
@@ -367,8 +388,8 @@ pub fn restart_pane_session(pane: &mut Pane, profile: &Profile, config: &Config)
         .color_scheme
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| config.appearance.color_scheme.clone());
-    pane.scheme = tabby_core::scheme_by_name(&scheme_name);
+        .unwrap_or_else(|| crate::model::ui_scheme_name(config).to_string());
+    pane.scheme = crate::model::scheme_in_config(config, &scheme_name);
     pane.font_size = profile.font_size.unwrap_or(config.appearance.font_size);
     let mut term = Terminal::new(cols, rows, config.terminal.scrollback);
     term.set_scheme(&pane.scheme);
@@ -406,3 +427,26 @@ fn spawn_into(pane: &mut Pane, profile: &Profile, config: &Config, cols: usize, 
 
 /// Mutable container for all panes keyed by id.
 pub type PaneMap = HashMap<usize, Pane>;
+
+/// Resolve a scheme name against custom schemes in the config first, then the
+/// built-in Tabby schemes, falling back to `Tabby Default`.
+pub fn scheme_in_config(config: &Config, name: &str) -> ColorScheme {
+    if let Some(s) = config
+        .custom_color_schemes
+        .iter()
+        .find(|s| s.name.eq_ignore_ascii_case(name))
+    {
+        return s.clone();
+    }
+    tabby_core::scheme_by_name(name)
+}
+
+/// Name of the color scheme currently used for the UI chrome and as the
+/// default terminal scheme ("always dark" / "always light" / auto -> dark).
+pub fn ui_scheme_name(config: &Config) -> &str {
+    if config.appearance.color_scheme_mode == "light" {
+        &config.appearance.light_color_scheme
+    } else {
+        &config.appearance.color_scheme
+    }
+}

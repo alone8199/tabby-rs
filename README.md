@@ -2,9 +2,31 @@
 
 **A lightweight native terminal emulator written in Rust — a Tabby rewrite without Electron.**
 
-Tabby RS keeps the Tabby look and feel (dark chrome, colored tabs, the original `Tabby Default` palette) while replacing the Electron + Angular runtime with a single native binary built on [`egui`/`eframe`](https://github.com/emilk/egui) and a custom VT engine.
+Tabby RS keeps the Tabby look and feel — the same chrome, tabs, start page, settings pages, fonts, icon, dark and light palettes — while replacing the Electron + Angular runtime with a single native binary built on [`egui`/`eframe`](https://github.com/emilk/egui) and a custom VT engine.
 
 ![Tabby RS terminal](docs/screenshots/terminal.png)
+
+## Interface
+
+The UI is a native re-creation of the original Tabby interface rather than an approximation:
+
+- **Start page** — logo, `Tabby α` title, the four-item list group (New tab, New tab with profile with its profile dropdown, Open settings, Command palette) and the footer with GitHub, Report a problem and the version.
+- **Tab bar** — 38px custom title bar with numbered tabs, active accent line, `+` and profiles buttons, settings gear and self-drawn window controls (frameless window with edge resize on Linux/Windows; native traffic lights on macOS).
+- **Settings** — seven pages (Application, Appearance, Terminal, Profiles & connections, Color scheme, Hotkeys, About) using Tabby's own form-line layout, link cards, toggles, button groups and colour scheme preview.
+- **Theme engine** — Tabby's `ThemesService` variable pipeline ported to Rust (HSL multiply darken/lighten, one-decimal HSL round-trip, WCAG contrast correction). `Tabby Default` and `Tabby Default Light` match the original colour for colour, and switching between dark and light restyles the whole UI.
+- **Fonts and icons** — Source Sans Pro, Source Code Pro and the original Tabby icon set are embedded in the binary.
+
+| Start page | Appearance | Terminal settings |
+|---|---|---|
+| ![Start page](docs/screenshots/start-page.png) | ![Appearance](docs/screenshots/settings-appearance.png) | ![Terminal settings](docs/screenshots/settings-terminal.png) |
+
+| Application | Profiles & connections | Hotkeys |
+|---|---|---|
+| ![Application](docs/screenshots/settings-application.png) | ![Profiles](docs/screenshots/settings-profiles.png) | ![Hotkeys](docs/screenshots/settings-hotkeys.png) |
+
+| Color schemes (dark) | Color schemes (light) | Light theme |
+|---|---|---|
+| ![Color schemes](docs/screenshots/settings-color-schemes.png) | ![Color schemes light](docs/screenshots/settings-color-schemes-light.png) | ![Light theme](docs/screenshots/light-theme.png) |
 
 ## Downloads
 
@@ -45,7 +67,7 @@ Linux binaries are built on Ubuntu 22.04 and require glibc 2.35 or newer (Ubuntu
   - SSH: runs the system OpenSSH client (`ssh -tt [-p port] [-i key] [extra args] [user@]host`), so `~/.ssh/config`, agents and interactive authentication work out of the box
   - per-profile color scheme and font-size overrides
 - **8 built-in color schemes**: `Tabby Default`, `Tabby Default Light`, `Dracula`, `Solarized Dark`, `Tokyo Night`, `One Dark`, `Nord`, `Gruvbox Dark`. The first two use the exact colors from Tabby's `tabby-terminal/src/colorSchemes.ts`.
-- **Settings UI** with live preview: appearance (font family, size, line height, padding, cursor blink, copy-on-select, right-click paste, bell), color schemes, terminal defaults, profiles editor, hotkey reference, about page.
+- **Settings UI** matching Tabby's layout with live preview: Application (language, analytics, updates, accessibility), Appearance (font, ligatures, weights, cursor shape, contrast, fallback font, line padding, custom CSS), Terminal (frontend, scrollback, keyboard, mouse, clipboard, sound, startup), Profiles & connections (default profile, filter, profile editor, advanced options), Color scheme (dark/light selection, palette generation, editor, searchable list), Hotkeys and About.
 - **Session restore** (optional): reopen the tabs that were open at last exit.
 - **Config file** in TOML, saved automatically when settings change.
 - **Single native binary** per platform. No Electron, no Chromium, no Node runtime.
@@ -108,21 +130,40 @@ Example:
 version = 1
 default_profile = "Local"
 restore_tabs = false
-last_profiles = []
+last_profiles = ["Local"]
+enable_analytics = true
+enable_automatic_updates = true
+animations = true
+custom_color_schemes = []
 
 [appearance]
 color_scheme = "Tabby Default"
-font_family = ""          # empty = automatic platform monospace (e.g. "JetBrains Mono")
+light_color_scheme = "Tabby Default Light"
+color_scheme_mode = "dark"       # "dark", "light" or "system"
+font_family = ""                 # empty = bundled Liberation Mono
 font_size = 14.0
 line_height = 1.25
 padding = 6.0
+css = ""
 
 [terminal]
 scrollback = 10000
 copy_on_select = false
-right_click_paste = false
+right_click = "menu"
 cursor_blink = true
-bell = true
+bell_mode = "off"
+frontend = "xterm-webgl"
+font_weight = 400
+font_weight_bold = 700
+ligatures = false
+line_padding = 0.0
+cursor = "block"
+minimum_contrast_ratio = 4.0
+draw_bold_text_in_bright_colors = true
+bracketed_paste = true
+warn_on_multiline_paste = true
+trim_whitespace_on_paste = true
+auto_open = true
 
 [[profiles]]
 name = "Local"
@@ -139,6 +180,8 @@ port = 22
 identity_file = "~/.ssh/id_ed25519"
 extra_args = ["-o", "ServerAliveInterval=30"]
 ```
+
+Run `tabby-rs --dump-config` to print the full default configuration.
 
 ## Build from source
 
@@ -185,9 +228,11 @@ crates/
     src/main.rs         CLI + eframe bootstrap + window icon
     src/app.rs          tabs, panes, shortcuts, command palette, polling, persistence
     src/terminal_view.rs  terminal grid painting, selection, mouse, search bar, context menu
-    src/settings.rs     settings UI (appearance, schemes, terminal, profiles, hotkeys, about)
-    src/chrome.rs       Tabby-style chrome colors, icons, style
-    src/fonts.rs        system font discovery (monospace + CJK fallback)
+    src/settings.rs     settings UI (application, appearance, terminal, profiles, color schemes, hotkeys, about)
+    src/chrome.rs       Tabby theme engine (ThemesService port), icons, style
+    src/fonts.rs        embedded Source Sans Pro / Source Code Pro / Liberation Mono + system fallback
+    assets/fonts/       bundled fonts (SIL OFL)
+    assets/icons/       original Tabby icon set rasterised to 64px alpha masks + app icon
     src/model.rs        pane/tab/layout model
 packaging/              desktop file, icons, Windows NSIS script, macOS Info.plist
 .github/workflows/      ci.yml (tests on 3 OS) and release.yml (builds packages on v* tags)
@@ -202,7 +247,7 @@ packaging/              desktop file, icons, Windows NSIS script, macOS Info.pli
 
 ## Status & roadmap
 
-Tabby RS focuses on the core terminal experience of Tabby. Implemented: tabs, splits, search, palette, themes, profiles (local + SSH), settings, session restore, mouse support, URL opening. Not yet implemented: Tabby plugins, serial/ telnet profiles, SFTP/zmodem, tabby-web, custom CSS themes, global hotkey.
+Tabby RS focuses on the core terminal experience of Tabby. Implemented: the native Tabby interface (start page, tab bar, seven-page settings, context menus, command palette), tabs, splits, search, themes with light/dark colour scheme switching, profiles (local + SSH), profile and colour-scheme editors, session restore, mouse support, URL opening. Not yet implemented: Tabby plugins, serial/telnet profiles, SFTP/zmodem, tabby-web, editable hotkeys, global hotkey.
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 

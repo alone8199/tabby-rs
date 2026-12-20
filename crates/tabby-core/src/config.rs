@@ -103,25 +103,36 @@ impl Profile {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
-    /// Name of a built-in color scheme (see `tabby_core::theme::builtin_schemes`).
+    /// Name of a built-in dark color scheme (`Tabby Default` by default).
     pub color_scheme: String,
-    /// Monospace font family. Empty string = automatic system default.
+    /// `Tabby Default Light` by default.
+    pub light_color_scheme: String,
+    /// "dark" | "light" | "auto" — always dark, always light or follow the OS.
+    pub color_scheme_mode: String,
+    /// Monospace font family. Empty string = Tabby's platform default
+    /// (Liberation Mono on Linux, Consolas on Windows, Menlo on macOS).
     pub font_family: String,
     pub font_size: f32,
     /// Row height multiplier relative to the font size.
     pub line_height: f32,
-    /// Inner padding of the terminal viewport, in logical pixels.
+    /// Inner padding of the terminal viewport, in logical pixels (15px, the
+    /// `.content` margin of Tabby's base terminal tab).
     pub padding: f32,
+    /// Custom CSS (kept for config compatibility with Tabby).
+    pub css: String,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
         Appearance {
             color_scheme: "Tabby Default".into(),
+            light_color_scheme: "Tabby Default Light".into(),
+            color_scheme_mode: "dark".into(),
             font_family: String::new(),
             font_size: 14.0,
-            line_height: 1.25,
-            padding: 6.0,
+            line_height: 1.15,
+            padding: 15.0,
+            css: String::new(),
         }
     }
 }
@@ -132,14 +143,45 @@ pub struct TerminalSettings {
     /// Shell used for local profiles that do not specify one. None = detect.
     pub shell: Option<String>,
     pub working_directory: Option<String>,
+    /// `terminal.scrollbackLines` — default 25000 like Tabby.
     pub scrollback: usize,
     pub copy_on_select: bool,
-    pub right_click_paste: bool,
+    /// "off" | "menu" | "paste" | "clipboard"
+    pub right_click: String,
     pub cursor_blink: bool,
-    /// Terminal bell: visual flash of the tab.
-    pub bell: bool,
+    /// "off" | "visual" | "audible"
+    pub bell_mode: String,
     /// Seconds between cursor blink phases.
     pub blink_interval: f64,
+    // --- Appearance page fields (mirroring Tabby's terminal config) ---
+    pub frontend: String,
+    pub font_weight: u16,
+    pub font_weight_bold: u16,
+    pub ligatures: bool,
+    pub fallback_font: Option<String>,
+    pub line_padding: f32,
+    /// "block" | "beam" | "underline"
+    pub cursor: String,
+    pub minimum_contrast_ratio: f32,
+    pub palette_generate: bool,
+    pub palette_harmonious: bool,
+    // --- Terminal page fields ---
+    pub draw_bold_text_in_bright_colors: bool,
+    pub sixel: bool,
+    pub alt_is_meta: bool,
+    pub scroll_on_input: bool,
+    pub paste_on_middle_click: bool,
+    pub word_separator: String,
+    pub copy_as_html: bool,
+    pub bracketed_paste: bool,
+    pub warn_on_multiline_paste: bool,
+    pub replace_newlines_with_spaces_on_paste: bool,
+    pub trim_whitespace_on_paste: bool,
+    pub bell_flash_frame: bool,
+    pub desktop_notifications: bool,
+    pub auto_open: bool,
+    pub show_recent_profiles: u32,
+    pub show_builtin_profiles: bool,
 }
 
 impl Default for TerminalSettings {
@@ -147,12 +189,42 @@ impl Default for TerminalSettings {
         TerminalSettings {
             shell: None,
             working_directory: None,
-            scrollback: 10_000,
+            scrollback: 25_000,
             copy_on_select: false,
-            right_click_paste: false,
+            right_click: if cfg!(target_os = "windows") {
+                "clipboard".into()
+            } else {
+                "menu".into()
+            },
             cursor_blink: true,
-            bell: true,
+            bell_mode: "off".into(),
             blink_interval: 0.55,
+            frontend: "xterm-webgl".into(),
+            font_weight: 400,
+            font_weight_bold: 700,
+            ligatures: false,
+            fallback_font: None,
+            line_padding: 0.0,
+            cursor: "block".into(),
+            minimum_contrast_ratio: 4.0,
+            palette_generate: false,
+            palette_harmonious: false,
+            draw_bold_text_in_bright_colors: true,
+            sixel: true,
+            alt_is_meta: false,
+            scroll_on_input: true,
+            paste_on_middle_click: !cfg!(any(target_os = "windows", target_os = "linux")),
+            word_separator: " ()[]{}\'\"".into(),
+            copy_as_html: true,
+            bracketed_paste: true,
+            warn_on_multiline_paste: true,
+            replace_newlines_with_spaces_on_paste: false,
+            trim_whitespace_on_paste: true,
+            bell_flash_frame: false,
+            desktop_notifications: true,
+            auto_open: true,
+            show_recent_profiles: 5,
+            show_builtin_profiles: true,
         }
     }
 }
@@ -187,6 +259,14 @@ pub struct Config {
     pub restore_tabs: bool,
     /// Last session's open profiles (used when `restore_tabs` is true).
     pub last_profiles: Vec<String>,
+    /// Language code; `None` = Automatic.
+    pub language: Option<String>,
+    pub enable_analytics: bool,
+    pub enable_automatic_updates: bool,
+    pub animations: bool,
+    /// User-defined color schemes (created via Settings → Color scheme → Edit).
+    #[serde(default)]
+    pub custom_color_schemes: Vec<crate::theme::ColorScheme>,
 }
 
 impl Default for Config {
@@ -199,6 +279,11 @@ impl Default for Config {
             default_profile: "Local".into(),
             restore_tabs: false,
             last_profiles: Vec::new(),
+            language: None,
+            enable_analytics: true,
+            enable_automatic_updates: true,
+            animations: true,
+            custom_color_schemes: Vec::new(),
         }
     }
 }
@@ -245,8 +330,40 @@ impl Config {
         if self.appearance.color_scheme.trim().is_empty() {
             self.appearance.color_scheme = "Tabby Default".into();
         }
+        if self.appearance.light_color_scheme.trim().is_empty() {
+            self.appearance.light_color_scheme = "Tabby Default Light".into();
+        }
+        if !matches!(
+            self.appearance.color_scheme_mode.as_str(),
+            "dark" | "light" | "auto"
+        ) {
+            self.appearance.color_scheme_mode = "dark".into();
+        }
         self.terminal.scrollback = self.terminal.scrollback.min(1_000_000);
         self.terminal.blink_interval = self.terminal.blink_interval.clamp(0.1, 2.0);
+        self.terminal.minimum_contrast_ratio =
+            self.terminal.minimum_contrast_ratio.clamp(1.0, 21.0);
+        if !matches!(
+            self.terminal.right_click.as_str(),
+            "off" | "menu" | "paste" | "clipboard"
+        ) {
+            self.terminal.right_click = "menu".into();
+        }
+        if !matches!(
+            self.terminal.bell_mode.as_str(),
+            "off" | "visual" | "audible"
+        ) {
+            self.terminal.bell_mode = "off".into();
+        }
+        if !matches!(
+            self.terminal.cursor.as_str(),
+            "block" | "beam" | "underline"
+        ) {
+            self.terminal.cursor = "block".into();
+        }
+        self.terminal.line_padding = self.terminal.line_padding.clamp(0.0, 40.0);
+        self.terminal.font_weight = self.terminal.font_weight.clamp(100, 900);
+        self.terminal.font_weight_bold = self.terminal.font_weight_bold.clamp(100, 900);
         if self.profiles.is_empty() {
             self.profiles.push(Profile::local("Local"));
         }
@@ -297,9 +414,25 @@ mod tests {
         let cfg: Config = toml::from_str(text).unwrap();
         assert_eq!(cfg.appearance.font_size, 18.0);
         assert_eq!(cfg.appearance.color_scheme, "Dracula");
-        assert_eq!(cfg.terminal.scrollback, 10_000);
+        assert_eq!(cfg.terminal.scrollback, 25_000);
         assert_eq!(cfg.profiles.len(), 1);
         assert_eq!(cfg.default_profile, "Local");
+    }
+
+    #[test]
+    fn old_config_keys_are_ignored() {
+        // v0.3 configs had `right_click_paste` / `bell` booleans; they must not
+        // break loading after the upgrade to Tabby-style option fields.
+        let text = r#"
+            [terminal]
+            right_click_paste = true
+            bell = true
+            scrollback = 5000
+        "#;
+        let cfg: Config = toml::from_str(text).unwrap();
+        assert_eq!(cfg.terminal.right_click, "menu");
+        assert_eq!(cfg.terminal.bell_mode, "off");
+        assert_eq!(cfg.terminal.scrollback, 5000);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use eframe::egui;
 use tabby_core::Config;
 
-const APP_NAME: &str = "Tabby RS";
+const APP_NAME: &str = "Tabby";
 
 fn print_help() {
     println!(
@@ -91,67 +91,15 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
     Ok(cli)
 }
 
-/// Build a 64x64 window icon: dark rounded tile with a prompt chevron.
-fn make_icon() -> egui::IconData {
-    const S: usize = 64;
-    let mut rgba = vec![0u8; S * S * 4];
-    let inside_rounded = |x: i32, y: i32, r: i32| -> bool {
-        let (x0, y0, x1, y1) = (r, r, S as i32 - 1 - r, S as i32 - 1 - r);
-        if x >= x0 && x <= x1 || y >= y0 && y <= y1 {
-            return x >= 0 && y >= 0 && x < S as i32 && y < S as i32;
-        }
-        let cx = if x < x0 { x0 } else { x1 };
-        let cy = if y < y0 { y0 } else { y1 };
-        let dx = x - cx;
-        let dy = y - cy;
-        dx * dx + dy * dy <= r * r
-    };
-    let mut put = |x: i32, y: i32, c: [u8; 4]| {
-        if x >= 0 && y >= 0 && (x as usize) < S && (y as usize) < S {
-            let idx = (y as usize * S + x as usize) * 4;
-            rgba[idx..idx + 4].copy_from_slice(&c);
-        }
-    };
-    for y in 0..S as i32 {
-        for x in 0..S as i32 {
-            if inside_rounded(x, y, 13) {
-                // Subtle vertical gradient.
-                let t = y as f32 / S as f32;
-                let r = (0x24 as f32 * (1.0 - t) + 0x1a as f32 * t) as u8;
-                let g = (0x2d as f32 * (1.0 - t) + 0x21 as f32 * t) as u8;
-                let b = (0x40 as f32 * (1.0 - t) + 0x30 as f32 * t) as u8;
-                put(x, y, [r, g, b, 255]);
-            }
-        }
-    }
-    // Prompt ">" in Tabby green.
-    let green = [0xb1, 0xe9, 0x69, 255];
-    for (a, b) in [((17, 20), (31, 32)), ((31, 32), (17, 44))] {
-        let (x0, y0) = a;
-        let (x1, y1) = b;
-        let steps = 28;
-        for s in 0..=steps {
-            let t = s as f32 / steps as f32;
-            let x = x0 as f32 + (x1 - x0) as f32 * t;
-            let y = y0 as f32 + (y1 - y0) as f32 * t;
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    put(x.round() as i32 + dx, y.round() as i32 + dy, green);
-                }
-            }
-        }
-    }
-    // Underscore cursor in Tabby blue.
-    let blue = [0x5d, 0xa9, 0xf6, 255];
-    for y in 42..46 {
-        for x in 34..48 {
-            put(x, y, blue);
-        }
-    }
+/// Window icon: the original Tabby logo rasterized to RGBA (`assets/icons/app-icon.rgba`,
+/// 256×256) so the taskbar / dock entry matches the original app.
+fn app_icon() -> egui::IconData {
+    const S: u32 = 256;
+    let bytes: &[u8] = include_bytes!("../assets/icons/app-icon.rgba");
     egui::IconData {
-        rgba,
-        width: S as u32,
-        height: S as u32,
+        rgba: bytes.to_vec(),
+        width: S,
+        height: S,
     }
 }
 
@@ -227,13 +175,28 @@ fn main() {
         config = Config::default();
     }
 
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(APP_NAME)
+        .with_app_id("tabby")
+        .with_inner_size([1120.0, 720.0])
+        .with_min_inner_size([560.0, 360.0])
+        .with_icon(Arc::new(app_icon()));
+    // Original Tabby draws its own 38px tab bar in place of the OS title bar on
+    // Linux/Windows; on macOS the native traffic lights are overlaid on the bar.
+    #[cfg(not(target_os = "macos"))]
+    {
+        viewport = viewport.with_decorations(false);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        viewport = viewport
+            .with_fullsize_content_view(true)
+            .with_titlebar_shown(true)
+            .with_title_shown(false)
+            .with_titlebar_buttons_shown(true);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(APP_NAME)
-            .with_app_id("tabby-rs")
-            .with_inner_size([1120.0, 720.0])
-            .with_min_inner_size([560.0, 360.0])
-            .with_icon(Arc::new(make_icon())),
+        viewport,
         ..Default::default()
     };
 

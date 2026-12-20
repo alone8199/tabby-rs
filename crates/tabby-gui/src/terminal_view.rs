@@ -3,7 +3,7 @@
 
 use eframe::egui::{
     self, Color32, Event, FontFamily, FontId, Key as EguiKey, PointerButton, Pos2, Rect, RichText,
-    Rounding, Sense, Stroke, Vec2, ViewportCommand,
+    Rounding, Sense, Stroke, Ui, Vec2, ViewportCommand,
 };
 use tabby_core::input::{
     encode_key, encode_mouse_sgr, encode_paste, Key as TKey, KeyContext, Mods,
@@ -13,6 +13,7 @@ use tabby_core::Appearance;
 use unicode_width::UnicodeWidthChar;
 
 use crate::chrome;
+use crate::chrome::Theme;
 use crate::model::{Pane, SplitDir};
 
 pub const SELECTION_BG: Color32 = Color32::from_rgba_premultiplied(0x32, 0x50, 0x82, 0xc0);
@@ -25,9 +26,12 @@ pub enum PaneAction {
     Split {
         pane: usize,
         dir: SplitDir,
+        new_first: bool,
     },
     Close(usize),
     Restart(usize),
+    NewTab(String),
+    CloseTab,
     SetRatio {
         first: usize,
         second: usize,
@@ -40,10 +44,18 @@ pub struct ShowCtx<'a> {
     pub blink_on: bool,
     pub appearance: &'a Appearance,
     pub copy_on_select: bool,
-    pub right_click_paste: bool,
+    /// `terminal.rightClick`: "off" | "menu" | "paste" | "clipboard"
+    pub right_click: &'a str,
     pub cursor_blink_setting: bool,
+    /// `terminal.cursor`: "block" | "beam" | "underline"
+    pub cursor_style: &'a str,
+    pub line_padding: f32,
+    pub draw_bold_bright: bool,
     /// Draw a subtle focus ring (used when the tab has multiple panes).
     pub multi_pane: bool,
+    /// Theme derived from the active color scheme (used by overlay widgets).
+    pub theme: &'a chrome::Theme,
+    pub default_profile: &'a str,
 }
 
 fn c32(rgb: tabby_core::Rgb) -> Color32 {
@@ -176,14 +188,14 @@ fn flush_run(
             let ly = y + row_h - 2.0;
             painter.line_segment(
                 [Pos2::new(x, ly), Pos2::new(x + w, ly)],
-                Stroke::new(1.0, fg),
+                Stroke::new(1.0_f32, fg),
             );
         }
         if attrs.strikethrough {
             let ly = y + row_h * 0.55;
             painter.line_segment(
                 [Pos2::new(x, ly), Pos2::new(x + w, ly)],
-                Stroke::new(1.0, fg),
+                Stroke::new(1.0_f32, fg),
             );
         }
     }
@@ -259,7 +271,7 @@ pub fn show(
             f.row_height(&font_id).max(1.0),
         )
     });
-    let row_h = (font_size * sc.appearance.line_height).max(4.0);
+    let row_h = ((font_size * sc.appearance.line_height).max(4.0) + sc.line_padding * 2.0).max(4.0);
     let pad = sc.appearance.padding;
     let usable_w = (full.width() - pad * 2.0).max(1.0);
     let usable_h = (full.height() - pad * 2.0).max(1.0);
@@ -281,11 +293,42 @@ pub fn show(
         && (pane.search.query != pane.search.last_query
             || pane.search.serial != pane.output_serial);
     if search_changed {
-        pane.search.matches = if pane.search.query.is_empty() {
+        let mut found = if pane.search.query.is_empty() {
             Vec::new()
         } else {
             pane.term.find_matches(&pane.search.query)
         };
+        if !found.is_empty() && (pane.search.case_sensitive || pane.search.whole_word) {
+            let exact = pane.search.case_sensitive;
+            let word = pane.search.whole_word;
+            let q = pane.search.query.clone();
+            found.retain(|m| {
+                let line = pane.term.line_text(m.abs);
+                let chars: Vec<char> = line.chars().collect();
+                if m.start_col >= chars.len() {
+                    return false;
+                }
+                let end = (m.start_col + q.chars().count()).min(chars.len());
+                let seg: String = chars[m.start_col..end].iter().collect();
+                if exact && seg != q {
+                    return false;
+                }
+                if word {
+                    let before = if m.start_col > 0 {
+                        Some(chars[m.start_col - 1])
+                    } else {
+                        None
+                    };
+                    let after = chars.get(end).copied();
+                    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+                    if before.is_some_and(is_word) || after.is_some_and(is_word) {
+                        return false;
+                    }
+                }
+                true
+            });
+        }
+        pane.search.matches = found;
         pane.search.last_query = pane.search.query.clone();
         pane.search.serial = pane.output_serial;
         if pane.search.matches.is_empty() {
@@ -348,7 +391,9 @@ pub fn show(
                 };
 
                 // Resolve effective colors.
-                let mut fg_rgb = pane.term.resolve(cell.fg, scheme, true, cell.attrs.bold);
+                let mut fg_rgb =
+                    pane.term
+                        .resolve(cell.fg, scheme, sc.draw_bold_bright, cell.attrs.bold);
                 let mut bg_rgb = pane.term.resolve(cell.bg, scheme, false, false);
                 if cell.attrs.reverse {
                     std::mem::swap(&mut fg_rgb, &mut bg_rgb);
@@ -420,7 +465,7 @@ pub fn show(
                                     Pos2::new(origin.x + c as f32 * cell_w, ly),
                                     Pos2::new(origin.x + (c + 2) as f32 * cell_w, ly),
                                 ],
-                                Stroke::new(1.0, fg),
+                                Stroke::new(1.0_f32, fg),
                             );
                         }
                     }
@@ -487,7 +532,12 @@ pub fn show(
                 let cx = origin.x + cur.1 as f32 * cell_w;
                 let cy = origin.y + v as f32 * row_h;
                 let cursor_color = c32(pane.scheme.cursor);
-                match pane.term.modes.cursor_shape {
+                let cursor_shape = match sc.cursor_style {
+                    "beam" => CursorShape::Bar,
+                    "underline" => CursorShape::Underline,
+                    _ => pane.term.modes.cursor_shape,
+                };
+                match cursor_shape {
                     CursorShape::Block => {
                         let r = Rect::from_min_size(Pos2::new(cx, cy), Vec2::new(cell_w, row_h));
                         painter.rect_filled(r, Rounding::ZERO, cursor_color);
@@ -535,7 +585,7 @@ pub fn show(
         ui.painter().rect_stroke(
             full.shrink(0.5),
             Rounding::ZERO,
-            Stroke::new(1.0, Color32::from_rgb(0x3d, 0x63, 0xa8)),
+            Stroke::new(1.0_f32, Color32::from_rgb(0x3d, 0x63, 0xa8)),
         );
     }
 
@@ -700,13 +750,28 @@ pub fn show(
             }
         }
 
-        // Right click: optional paste, handled below by context menu otherwise.
-        if sc.right_click_paste
-            && resp.contains_pointer()
+        // Right click behaviour (`terminal.rightClick`): "paste" pastes,
+        // "clipboard" copies the selection if any (else pastes), "menu"
+        // opens the context menu below and "off" ignores it.
+        if resp.contains_pointer()
             && ctx.input(|i| i.pointer.button_clicked(PointerButton::Secondary))
         {
-            pane.paste_requested = true;
-            ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+            match sc.right_click {
+                "paste" => {
+                    pane.paste_requested = true;
+                    ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+                }
+                "clipboard" => {
+                    if pane.term.selection_text().is_some() {
+                        copy_selection(ctx, pane);
+                        pane.term.clear_selection();
+                    } else {
+                        pane.paste_requested = true;
+                        ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -844,117 +909,235 @@ pub fn show(
     }
 
     // ----- context menu ----------------------------------------------------
-    resp.context_menu(|ui| {
-        ui.set_min_width(190.0);
-        let has_sel = pane.term.selection_text().is_some();
-        if ui.add_enabled(has_sel, egui::Button::new("Copy")).clicked() {
-            copy_selection(ui.ctx(), pane);
-            ui.close_menu();
-        }
-        if ui.button("Paste").clicked() {
-            pane.paste_requested = true;
-            ui.ctx().send_viewport_cmd(ViewportCommand::RequestPaste);
-            ui.close_menu();
-        }
-        if ui.button("Select All").clicked() {
-            pane.term.select_all();
-            ui.close_menu();
-        }
-        if ui.button("Clear Scrollback").clicked() {
-            pane.term.clear_scrollback();
-            ui.close_menu();
-        }
-        if ui.button("Reset Terminal").clicked() {
-            pane.term.feed(b"\x1bc");
-            ui.close_menu();
-        }
-        ui.separator();
-        if ui.button("Split Right").clicked() {
-            actions.push(PaneAction::Split {
-                pane: pane.id,
-                dir: SplitDir::Horizontal,
-            });
-            ui.close_menu();
-        }
-        if ui.button("Split Down").clicked() {
-            actions.push(PaneAction::Split {
-                pane: pane.id,
-                dir: SplitDir::Vertical,
-            });
-            ui.close_menu();
-        }
-        if ui.button("Close Pane").clicked() {
-            actions.push(PaneAction::Close(pane.id));
-            ui.close_menu();
-        }
-    });
+    if sc.right_click == "menu" {
+        let theme = sc.theme;
+        let default_profile = sc.default_profile.to_string();
+        resp.context_menu(|ui| {
+            use crate::app::{menu_item, popup_separator};
+            ui.set_min_width(220.0);
+            ui.style_mut().spacing.button_padding = Vec2::new(21.0, 7.0);
+            ui.style_mut().spacing.item_spacing.y = 0.0;
+            if menu_item(ui, theme, Some("plus"), "New terminal", None).clicked() {
+                actions.push(PaneAction::NewTab(default_profile.clone()));
+                ui.close_menu();
+            }
+            popup_separator(ui, theme, 220.0);
+            let has_sel = pane.term.selection_text().is_some();
+            if menu_item(ui, theme, Some("copy"), "Copy", None).clicked() && has_sel {
+                copy_selection(ui.ctx(), pane);
+                ui.close_menu();
+            }
+            if menu_item(ui, theme, Some("folder-open"), "Paste", None).clicked() {
+                pane.paste_requested = true;
+                ui.ctx().send_viewport_cmd(ViewportCommand::RequestPaste);
+                ui.close_menu();
+            }
+            if menu_item(ui, theme, None, "Select all", None).clicked() {
+                pane.term.select_all();
+                ui.close_menu();
+            }
+            popup_separator(ui, theme, 220.0);
+            for (label, dir, first) in [
+                ("Split right", SplitDir::Horizontal, false),
+                ("Split down", SplitDir::Vertical, false),
+                ("Split left", SplitDir::Horizontal, true),
+                ("Split up", SplitDir::Vertical, true),
+            ] {
+                if menu_item(ui, theme, None, label, None).clicked() {
+                    actions.push(PaneAction::Split {
+                        pane: pane.id,
+                        dir,
+                        new_first: first,
+                    });
+                    ui.close_menu();
+                }
+            }
+            popup_separator(ui, theme, 220.0);
+            if menu_item(ui, theme, None, "Clear scrollback", None).clicked() {
+                pane.term.clear_scrollback();
+                ui.close_menu();
+            }
+            if menu_item(ui, theme, None, "Reset terminal", None).clicked() {
+                pane.term.feed(b"\x1bc");
+                ui.close_menu();
+            }
+            if menu_item(ui, theme, Some("arrows-rotate"), "Restart pane", None).clicked() {
+                actions.push(PaneAction::Restart(pane.id));
+                ui.close_menu();
+            }
+            popup_separator(ui, theme, 220.0);
+            if menu_item(ui, theme, Some("xmark"), "Close pane", None).clicked() {
+                actions.push(PaneAction::Close(pane.id));
+                ui.close_menu();
+            }
+            if menu_item(ui, theme, None, "Close tab", None).clicked() {
+                actions.push(PaneAction::CloseTab);
+                ui.close_menu();
+            }
+        });
+    }
 
     // ----- search bar overlay ---------------------------------------------
+    // Tabby's `.search-panel`: pinned to the top edge of the terminal, 600px
+    // wide (max 80vw), 40px from the right, black translucent background,
+    // square top corners, rounded bottom corners.
     if pane.search.open {
-        let bar_w = 380.0;
-        let bar_pos = Pos2::new(
-            (full.max.x - bar_w - 16.0).max(full.min.x + 8.0),
-            full.min.y + 10.0,
-        );
+        let theme = sc.theme;
+        let bar_w = (full.width() * 0.8).min(600.0).max(300.0);
+        let bar_pos = Pos2::new((full.max.x - 40.0 - bar_w).max(full.min.x), full.min.y);
         let focus_id = id;
         let mut close_search = false;
         let mut move_by: i32 = 0;
+        let len = pane.search.matches.len();
         egui::Area::new(egui::Id::new(("search-bar", pane.id)))
             .order(egui::Order::Foreground)
             .fixed_pos(bar_pos)
             .show(ctx, |ui| {
+                let rounding = Rounding {
+                    nw: 0.0,
+                    ne: 0.0,
+                    sw: 5.0,
+                    se: 5.0,
+                };
                 egui::Frame::none()
-                    .fill(Color32::from_rgb(0x23, 0x27, 0x33))
-                    .rounding(Rounding::same(7.0))
-                    .stroke(Stroke::new(1.0, chrome::BORDER))
-                    .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+                    .fill(Color32::from_rgba_unmultiplied(0, 0, 0, 242))
+                    .rounding(rounding)
+                    .stroke(Stroke::new(1.0_f32, Color32::from_black_alpha(128)))
+                    .inner_margin(egui::Margin::same(0.0))
                     .show(ui, |ui| {
-                        ui.set_width(bar_w - 16.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Find").color(chrome::TEXT_MUTED).size(12.0));
-                            let edit = egui::TextEdit::singleline(&mut pane.search.query)
-                                .id(egui::Id::new(("search-input", pane.id)))
-                                .hint_text("Search scrollback…")
-                                .desired_width(170.0)
-                                .frame(false)
-                                .margin(egui::Margin::symmetric(4.0, 3.0));
-                            let r = ui.add(edit);
-                            if pane.search.focus_pending {
-                                r.request_focus();
-                                pane.search.focus_pending = false;
+                        ui.set_width(bar_w);
+                        ui.set_height(38.0);
+                        ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+                        ui.horizontal_centered(|ui| {
+                            let counter_w = if len > 0 { 52.0 } else { 0.0 };
+                            let toggles_w = 3.0 * 28.0 + 8.0;
+                            let nav_w = if len > 0 { 2.0 * 28.0 + 8.0 } else { 0.0 };
+                            let close_w = 28.0 + 10.0;
+                            let input_w =
+                                (bar_w - counter_w - toggles_w - nav_w - close_w - 8.0).max(80.0);
+                            // Search input (input-group > .form-control, square).
+                            egui::Frame::none()
+                                .fill(theme.bg_more_2)
+                                .rounding(Rounding::ZERO)
+                                .inner_margin(egui::Margin::symmetric(12.0, 0.0))
+                                .show(ui, |ui| {
+                                    ui.set_width(input_w - 24.0);
+                                    ui.set_height(38.0);
+                                    let edit = egui::TextEdit::singleline(&mut pane.search.query)
+                                        .id(egui::Id::new(("search-input", pane.id)))
+                                        .hint_text(
+                                            RichText::new("Search")
+                                                .font(chrome::sans(14.0))
+                                                .color(theme.fg_more_2),
+                                        )
+                                        .desired_width(f32::INFINITY)
+                                        .frame(false)
+                                        .margin(egui::Margin::symmetric(0.0, 9.0))
+                                        .font(chrome::sans(14.0))
+                                        .text_color(theme.fg);
+                                    let r = ui.add(edit);
+                                    if pane.search.focus_pending {
+                                        r.request_focus();
+                                        pane.search.focus_pending = false;
+                                    }
+                                    if r.has_focus() {
+                                        if ui.input(|i| i.key_pressed(EguiKey::Enter)) {
+                                            move_by = if ui.input(|i| i.modifiers.shift) {
+                                                -1
+                                            } else {
+                                                1
+                                            };
+                                        }
+                                        if ui.input(|i| i.key_pressed(EguiKey::Escape)) {
+                                            close_search = true;
+                                        }
+                                    }
+                                });
+                            // Input-group-text: result counter.
+                            if len > 0 {
+                                let counter =
+                                    format!("{}/{}", pane.search.index.min(len - 1) + 1, len);
+                                let (cr, _) = ui.allocate_exact_size(
+                                    Vec2::new(counter_w, 38.0),
+                                    Sense::hover(),
+                                );
+                                let col = Theme::with_alpha_on(
+                                    theme.fg,
+                                    0.55,
+                                    Color32::from_rgb(3, 3, 3),
+                                );
+                                ui.painter().text(
+                                    cr.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    counter,
+                                    chrome::sans(11.0),
+                                    col,
+                                );
                             }
-                            if r.has_focus() {
-                                if ui.input(|i| i.key_pressed(EguiKey::Enter)) {
-                                    move_by = if ui.input(|i| i.modifiers.shift) {
-                                        -1
-                                    } else {
-                                        1
-                                    };
+                            // Icon buttons inside the panel.
+                            let mk_btn = |ui: &mut Ui,
+                                          id_salt: (&'static str, usize),
+                                          icon: &str,
+                                          active: bool,
+                                          enabled: bool|
+                             -> bool {
+                                ui.add_space(2.0);
+                                let (r, resp) =
+                                    ui.allocate_exact_size(Vec2::new(26.0, 28.0), Sense::click());
+                                let fill = if active {
+                                    theme.info
+                                } else if resp.hovered() && enabled {
+                                    Color32::from_white_alpha(14)
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+                                if fill != Color32::TRANSPARENT {
+                                    ui.painter().rect_filled(r, Rounding::same(2.0), fill);
                                 }
-                                if ui.input(|i| i.key_pressed(EguiKey::Escape)) {
-                                    close_search = true;
-                                }
-                            }
-                            let len = pane.search.matches.len();
-                            let counter = if len == 0 {
-                                "0/0".to_string()
-                            } else {
-                                format!("{}/{}", pane.search.index + 1, len)
+                                let tint = if !enabled {
+                                    Theme::with_alpha_on(theme.link_color, 0.4, Color32::BLACK)
+                                } else if active {
+                                    theme.info_fg
+                                } else {
+                                    theme.link_color
+                                };
+                                chrome::paint_icon_at(
+                                    ui.painter(),
+                                    ui.ctx(),
+                                    icon,
+                                    r.center(),
+                                    Vec2::new(15.0, 15.0),
+                                    tint,
+                                );
+                                let _ = id_salt;
+                                resp.clicked() && enabled
                             };
-                            ui.label(RichText::new(counter).color(chrome::TEXT_MUTED).size(12.0));
-                            if ui
-                                .add_enabled(len > 0, egui::Button::new("↑").small())
-                                .clicked()
-                            {
-                                move_by = -1;
+                            if len > 0 {
+                                if mk_btn(ui, ("prev", pane.id), "arrow-up", false, true) {
+                                    move_by = -1;
+                                }
+                                if mk_btn(ui, ("next", pane.id), "arrow-down", false, true) {
+                                    move_by = 1;
+                                }
+                                ui.add_space(8.0);
                             }
-                            if ui
-                                .add_enabled(len > 0, egui::Button::new("↓").small())
-                                .clicked()
-                            {
-                                move_by = 1;
+                            let cs = pane.search.case_sensitive;
+                            let rx = pane.search.regex;
+                            let ww = pane.search.whole_word;
+                            if mk_btn(ui, ("case", pane.id), "case", cs, true) {
+                                pane.search.case_sensitive = !cs;
+                                pane.search.serial = u64::MAX;
                             }
-                            if ui.add(egui::Button::new("✕").small()).clicked() {
+                            if mk_btn(ui, ("regex", pane.id), "regexp", rx, true) {
+                                pane.search.regex = !rx;
+                                pane.search.serial = u64::MAX;
+                            }
+                            if mk_btn(ui, ("word", pane.id), "whole-word", ww, true) {
+                                pane.search.whole_word = !ww;
+                                pane.search.serial = u64::MAX;
+                            }
+                            ui.add_space(6.0);
+                            if mk_btn(ui, ("close", pane.id), "close", false, true) {
                                 close_search = true;
                             }
                         });
@@ -989,17 +1172,27 @@ pub fn show(
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -18.0])
             .show(ctx, |ui| {
-                chrome::card_frame(Color32::from_rgb(0x23, 0x27, 0x33)).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(label).color(chrome::TEXT));
-                        if ui.button("Restart").clicked() {
-                            actions.push(PaneAction::Restart(pane.id));
-                        }
-                        if ui.button("Close").clicked() {
-                            actions.push(PaneAction::Close(pane.id));
-                        }
+                let theme = sc.theme;
+                egui::Frame::none()
+                    .fill(theme.bg_more)
+                    .rounding(Rounding::same(chrome::RADIUS))
+                    .stroke(Stroke::new(1.0_f32, theme.bg_more_2))
+                    .inner_margin(egui::Margin::symmetric(16.0, 10.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(label)
+                                    .font(chrome::sans(14.0))
+                                    .color(theme.fg),
+                            );
+                            if ui.button("Restart").clicked() {
+                                actions.push(PaneAction::Restart(pane.id));
+                            }
+                            if ui.button("Close").clicked() {
+                                actions.push(PaneAction::Close(pane.id));
+                            }
+                        });
                     });
-                });
             });
     }
 }
